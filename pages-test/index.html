@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>PeerSkiff 轻舟快传 · WebRTC 跨网网页端</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./webrtc.css" />
+</head>
+<body>
+  <div class="app-shell rtc-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="24" height="24" fill="none">
+            <path d="M30 9 L30 37 L11 37 Z" fill="#F3FBFF"/>
+            <path d="M34 9 L53 37 L34 37 Z" fill="#78CAFF"/>
+            <path d="M11 41 L32 55 L53 41 L47 41 L32 50 L17 41 Z" fill="#3868DE"/>
+            <path d="M9 42 C18 47 24 49 31 47 C39 45 46 40 55 43" stroke="#6DE4D1" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">PeerSkiff 轻舟快传</h1>
+          <div class="device-pill" id="headerStatusPill">
+            <span class="status-dot" id="headerStatusDot"></span>
+            <span id="headerStatusText">未连接 · 准备就绪</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="icon-btn" id="themeToggleBtn" title="切换深浅色主题" aria-label="切换深浅色主题">
+          <span id="themeIcon">☀️</span>
+          <span class="btn-label" id="themeLabel">浅色</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Non-HTTPS Security Recommendation Banner -->
+    <div class="notice-banner warn hidden" id="insecureBanner" role="alert">
+      <span>⚠️</span>
+      <div>
+        <strong>当前为非 HTTPS 环境：</strong>
+        推荐使用静态 HTTPS 部署打开本页面，以启用原生 WebCrypto 硬件级 Ed25519、OPFS 大文件磁盘缓冲与一键剪贴板粘贴。
+      </div>
+    </div>
+
+    <!-- Main 3-Tab Navigation -->
+    <nav class="tab-bar tab-bar-3" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="connect" role="tab" aria-selected="true">
+        <span>🔗 连接配对</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="transfer" role="tab" aria-selected="false">
+        <span>⚡ 双向传输</span>
+        <span class="tab-badge hidden" id="txCountBadge">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="diag" role="tab" aria-selected="false">
+        <span>🩺 连接诊断</span>
+      </button>
+    </nav>
+
+    <!-- TAB 1: Connect & Fingerprint Gate -->
+    <section id="panelConnect">
+      <!-- Live Connection & Verification Card -->
+      <div class="rtc-card">
+        <div class="rtc-card-head">
+          <h2 class="rtc-card-title">跨网连接状态</h2>
+          <div class="btn-row">
+            <span class="rtc-badge info" id="connStateBadge">未连接</span>
+            <span class="rtc-badge hidden" id="connPathBadge">P2P</span>
+          </div>
+        </div>
+        <p class="muted" id="connSummaryText" style="margin: 0; font-size: 13px; line-height: 1.5;">
+          先在下方选择「发邀请」或「收到邀请」，按步骤交换口令即可直连。
+        </p>
+
+        <div class="notice-banner danger hidden" id="connErrorBanner" style="margin-top: 10px; margin-bottom: 0;">
+          <span>⚠️</span>
+          <span id="connErrorText"></span>
+        </div>
+
+        <!-- Fingerprint & Safety Code Verification Box (prominent during verification stage) -->
+        <div class="verify-box hidden" id="verifyBox">
+          <div class="sas-row">
+            <div>
+              <div class="fp-label">双方会话 6 位安全短码</div>
+              <div class="sas-code" id="sasCodeText">--- ---</div>
+            </div>
+            <span class="rtc-badge warn" id="verifyBadge">待核验指纹</span>
+          </div>
+          <div class="fp-grid">
+            <div class="fp-cell">
+              <div class="fp-label">本机 Ed25519 公钥指纹</div>
+              <div class="fp-value" id="localFpText">----</div>
+            </div>
+            <div class="fp-cell">
+              <div class="fp-label" id="remoteFpLabel">对端公钥指纹</div>
+              <div class="fp-value" id="remoteFpText">----</div>
+            </div>
+          </div>
+          <p class="muted" id="verifyHintText" style="margin: 0 0 10px; font-size: 12.5px; line-height: 1.5;">
+            首次连接请通过微信/电话等独立渠道核对双方公钥指纹与 6 位安全码一致后再确认，确认前禁止收发文件。
+          </p>
+          <div class="btn-row">
+            <button type="button" class="primary-btn hidden" id="btnVerifyOnce">✅ 核对一致（本次允许）</button>
+            <button type="button" class="success-btn hidden" id="btnVerifyTrust">🔐 核对一致并永久信任</button>
+            <button type="button" class="primary-btn hidden" id="btnGoTransfer">⚡ 前往收发文件</button>
+            <button type="button" class="danger-btn hidden" id="btnDisconnect">断开连接</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Zero-Server Handshake: streamlined first screen -->
+      <div class="rtc-card">
+        <div class="rtc-card-head">
+          <h2 class="rtc-card-title">跨网口令配对</h2>
+          <span class="rtc-badge">兼容 PC 桌面端</span>
+        </div>
+
+        <div class="seg-switch" role="tablist">
+          <button type="button" class="seg-btn active" id="roleOfferBtn">发邀请</button>
+          <button type="button" class="seg-btn" id="roleAnswerBtn">收到邀请</button>
+        </div>
+
+        <!-- Offerer Flow -->
+        <div id="offerFlowBox">
+          <div class="step-block">
+            <div class="step-label">
+              <span class="step-num">1</span>
+              <span>生成邀请口令并发给对方</span>
+            </div>
+            <div class="btn-row" style="margin-bottom: 8px;">
+              <button type="button" class="primary-btn" id="btnCreateOffer">生成邀请口令</button>
+              <button type="button" class="secondary-btn" id="btnCopyOffer" disabled>📋 复制邀请口令</button>
+            </div>
+            <textarea class="token-area" id="offerOutText" readonly placeholder="点击上方按钮生成邀请口令，发给对方（电脑端或其他浏览器）..."></textarea>
+          </div>
+
+          <div class="step-block hidden" id="offerStep2">
+            <div class="step-label">
+              <span class="step-num">2</span>
+              <span>粘贴对方发回的应答口令建立连接</span>
+            </div>
+            <textarea class="token-area" id="answerInText" placeholder="在此粘贴对方生成的应答口令 (LDW2:...)"></textarea>
+            <div class="btn-row">
+              <button type="button" class="secondary-btn" id="btnPasteAnswer">📥 粘贴口令</button>
+              <button type="button" class="success-btn" id="btnApplyAnswer" disabled>验证并建立连接</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Answerer Flow -->
+        <div id="answerFlowBox" class="hidden">
+          <div class="step-block">
+            <div class="step-label">
+              <span class="step-num">1</span>
+              <span>粘贴对方发来的邀请口令</span>
+            </div>
+            <textarea class="token-area" id="offerInText" placeholder="在此粘贴对方生成的邀请口令 (LDW1:...)"></textarea>
+            <div class="btn-row">
+              <button type="button" class="secondary-btn" id="btnPasteOffer">📥 粘贴口令</button>
+              <button type="button" class="primary-btn" id="btnAcceptOffer" disabled>生成应答口令</button>
+            </div>
+          </div>
+
+          <div class="step-block hidden" id="answerStep2">
+            <div class="step-label">
+              <span class="step-num">2</span>
+              <span>复制下方应答口令发回给对方</span>
+            </div>
+            <textarea class="token-area" id="answerOutText" readonly placeholder="生成后的应答口令将显示在这里，发回给发起方粘贴后即可自动连通..."></textarea>
+            <div class="btn-row">
+              <button type="button" class="success-btn" id="btnCopyAnswer" disabled>📋 复制应答口令</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Optional Advanced STUN / TURN, Room Signaling & Protocol Info Accordion -->
+      <details class="rtc-accordion" id="advancedAccordion">
+        <summary>⚙️ 进阶设置（STUN / TURN、房间信令、协议说明与本机身份）</summary>
+        <div class="accordion-body">
+          <div class="fp-cell" id="idleFpBar" style="margin-bottom: 12px;">
+            <div class="fp-label">本机设备身份与 Ed25519 公钥指纹</div>
+            <div class="fp-value" id="idleLocalFpText">正在初始化设备身份...</div>
+          </div>
+          <p class="muted" style="margin: 0 0 12px; font-size: 12.5px; line-height: 1.5;">
+            协议说明：免安装第三方软件，使用带 Ed25519 签名的压缩口令 (LDW1 / LDW2，请仅发送给预期对端) 交换连接参数；文件数据通过 WebRTC DTLS+SCTP 端到端加密传输。
+          </p>
+          <div class="field-grid">
+            <div class="field-group full">
+              <label for="stunSelect">STUN 穿透服务器（单选预设）</label>
+              <select class="rtc-select" id="stunSelect"></select>
+            </div>
+            <div class="field-group full">
+              <label for="turnUrlInput">可选 TURN 中继地址（严苛对称型 NAT 打洞失败时填写）</label>
+              <input class="rtc-input" id="turnUrlInput" type="text" placeholder="例如 turn:your-turn.example.com:3478?transport=udp" autocomplete="off" />
+            </div>
+            <div class="field-group">
+              <label for="turnUserInput">TURN 用户名（可选）</label>
+              <input class="rtc-input" id="turnUserInput" type="text" placeholder="用户名" autocomplete="off" />
+            </div>
+            <div class="field-group">
+              <label for="turnPassInput">TURN 密钥（仅本次内存保留）</label>
+              <input class="rtc-input" id="turnPassInput" type="password" placeholder="密码 / Credential" autocomplete="off" />
+            </div>
+          </div>
+
+          <hr style="border: none; border-top: 1px solid var(--border); margin: 14px 0;" />
+
+          <div class="field-grid">
+            <div class="field-group full">
+              <label for="roomUrlInput">可选：自定义 HTTPS 房间信令地址（无需服务器时留空）</label>
+              <input class="rtc-input" id="roomUrlInput" type="url" placeholder="https://your-signaling.example.com" />
+            </div>
+            <div class="field-group full">
+              <label for="roomCodeInput">房间码</label>
+              <input class="rtc-input" id="roomCodeInput" type="text" maxlength="32" placeholder="例如 839204" />
+            </div>
+          </div>
+          <div class="btn-row" style="margin-bottom: 14px;">
+            <button type="button" class="secondary-btn" id="btnRoomCreate">创建房间并等待</button>
+            <button type="button" class="secondary-btn" id="btnRoomJoin">加入房间自动握手</button>
+          </div>
+
+          <hr style="border: none; border-top: 1px solid var(--border); margin: 14px 0;" />
+
+          <div class="field-grid">
+            <div class="field-group full">
+              <label for="deviceNameInput">本机显示名称</label>
+              <input class="rtc-input" id="deviceNameInput" type="text" maxlength="80" placeholder="例如 我的手机浏览器" />
+            </div>
+          </div>
+          <div class="btn-row" style="margin-bottom: 14px;">
+            <button type="button" class="secondary-btn" id="btnSaveDeviceName">保存名称</button>
+            <button type="button" class="danger-btn" id="btnResetIdentity">重置本机 Ed25519 密钥</button>
+          </div>
+
+          <div class="fp-label" style="margin-bottom: 6px;">本机已永久信任的对端设备</div>
+          <div id="trustedPeersList">
+            <div class="muted" style="font-size: 12.5px;">暂无已永久信任的跨网设备</div>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- TAB 2: Bidirectional File Transfer -->
+    <section id="panelTransfer" class="hidden">
+      <div class="notice-banner warn hidden" id="txGateBanner">
+        <span>🔒</span>
+        <div style="flex: 1;">
+          <div id="txGateText" style="margin-bottom: 8px;">尚未建立并核验跨网连接，请先前往「连接配对」页完成口令握手与指纹核验。</div>
+          <button type="button" class="primary-btn" id="btnBackToConnect" style="min-height: 38px; padding: 6px 14px;">前往连接配对</button>
+        </div>
+      </div>
+
+      <!-- Incoming Consent Queue -->
+      <div id="consentQueueBox"></div>
+
+      <!-- Storage Capability Indicator -->
+      <div class="hint-banner" id="storageTierBanner" style="margin-top: 0;">
+        <span>💾</span>
+        <span id="storageTierText">正在探测浏览器磁盘流式接收能力...</span>
+      </div>
+
+      <!-- Send Dropzone -->
+      <div class="dropzone disabled" id="rtcDropzone">
+        <div class="dropzone-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+        </div>
+        <h3>选择或拖拽文件发送到对端</h3>
+        <p class="muted">支持多文件/文件夹发送、32 KiB SCTP 分帧流控、实时进度速度与全文件 SHA-256 校验</p>
+        <div class="dropzone-actions">
+          <button type="button" class="primary-btn" id="btnPickFiles">选择文件</button>
+          <button type="button" class="secondary-btn" id="btnPickFolder">选择文件夹</button>
+        </div>
+        <input type="file" id="rtcFileInput" multiple hidden />
+        <input type="file" id="rtcFolderInput" webkitdirectory directory multiple hidden />
+      </div>
+
+      <div class="section-head">
+        <h4>双向传输任务</h4>
+        <button type="button" class="ghost-btn hidden" id="btnClearFinished">清理已完成与临时缓存</button>
+      </div>
+
+      <div id="txList">
+        <div class="empty-state" id="txEmptyState">
+          暂无传输任务。完成连接核验后，本端发送与对端发来的文件都会在这里实时展示进度、速度与校验状态。
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Live Connection Diagnostics -->
+    <section id="panelDiag" class="hidden">
+      <div class="rtc-card">
+        <div class="rtc-card-head">
+          <h2 class="rtc-card-title">WebRTC 通道路径诊断</h2>
+          <button type="button" class="secondary-btn sm-btn" id="btnRefreshDiag">刷新统计</button>
+        </div>
+
+        <div class="diag-hero" id="diagHero">
+          <div>
+            <div class="fp-label">当前传输路径</div>
+            <div style="font-size: 18px; font-weight: 800; margin-top: 2px;" id="diagPathTitle">未连接</div>
+            <div class="muted" style="font-size: 12.5px; margin-top: 3px;" id="diagPathSub">
+              建立连接后将通过 RTCPeerConnection.getStats() 自动识别 P2P 直连或 TURN 中转。
+            </div>
+          </div>
+          <span class="rtc-badge" id="diagPathTypeBadge">未知</span>
+        </div>
+
+        <div class="diag-grid">
+          <div class="diag-stat">
+            <div class="diag-stat-label">本端候选类型</div>
+            <div class="diag-stat-val" id="diagLocalCand">--</div>
+          </div>
+          <div class="diag-stat">
+            <div class="diag-stat-label">对端候选类型</div>
+            <div class="diag-stat-val" id="diagRemoteCand">--</div>
+          </div>
+          <div class="diag-stat">
+            <div class="diag-stat-label">传输协议 / RTT</div>
+            <div class="diag-stat-val" id="diagProtoRtt">--</div>
+          </div>
+          <div class="diag-stat">
+            <div class="diag-stat-label">协商 SCTP 上限</div>
+            <div class="diag-stat-val" id="diagMaxMsg">--</div>
+          </div>
+          <div class="diag-stat">
+            <div class="diag-stat-label">ICE 收集 / 连接</div>
+            <div class="diag-stat-val" id="diagIceState">--</div>
+          </div>
+          <div class="diag-stat">
+            <div class="diag-stat-label">DTLS / 通道状态</div>
+            <div class="diag-stat-val" id="diagDtlsDc">--</div>
+          </div>
+          <div class="diag-stat">
+            <div class="diag-stat-label">已发 / 已收流量</div>
+            <div class="diag-stat-val" id="diagTraffic">0 B / 0 B</div>
+          </div>
+          <div class="diag-stat">
+            <div class="diag-stat-label">本地候选统计</div>
+            <div class="diag-stat-val" id="diagGathered">host:0 srflx:0 relay:0</div>
+          </div>
+        </div>
+
+        <div class="diag-stat" style="margin-bottom: 12px;">
+          <div class="diag-stat-label">运行环境与能力诊断</div>
+          <div style="font-size: 12.5px; line-height: 1.6; white-space: pre-line;" id="diagEnvInfo">正在检测...</div>
+        </div>
+
+        <div class="notice-banner" id="diagAdviceBox" style="margin-bottom: 12px;">
+          <span>💡</span>
+          <span id="diagAdviceText">提示：优先尝试国内 STUN 预设；若处于对称型 NAT（如部分 4G/5G 或企业内网）导致 P2P 打洞失败，可在「连接配对 → 网络穿透设置」中填入 TURN 服务器实现中转连通。</span>
+        </div>
+
+        <div class="fp-label" style="margin-bottom: 6px;">诊断事件日志</div>
+        <div class="diag-log" id="diagLogBox"></div>
+      </div>
+    </section>
+
+    <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="./sha256-worker.js"></script>
+  <script src="./webrtc-crypto.js"></script>
+  <script src="./webrtc-protocol.js"></script>
+  <script src="./webrtc-app.js"></script>
+</body>
+</html>
